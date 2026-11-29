@@ -428,10 +428,23 @@ export class Library {
 
   /**
    * Turn selected images/GIFs into one paged item. Pages live under
-   * `media/sets/<id>/` as hard links when possible, so the set owns its paths
-   * while the originals stay independent (deleting one never breaks the other).
+   * `media/sets/<id>/` or `media/comics/<id>/` as hard links when possible, so
+   * the new item owns its paths while the originals stay independent (deleting
+   * one never breaks the other).
    */
   async createImageSet(ids: string[]): Promise<MediaItem> {
+    return this.createPagedFromImages(ids, 'set')
+  }
+
+  /** Turn selected images/GIFs into a comic, in the order they were selected. */
+  async createComicFromImages(ids: string[]): Promise<MediaItem> {
+    return this.createPagedFromImages(ids, 'comic')
+  }
+
+  private async createPagedFromImages(
+    ids: string[],
+    kind: 'comic' | 'set'
+  ): Promise<MediaItem> {
     const sources: MediaItem[] = []
     for (const id of new Set(ids)) {
       const item = this.data.items[id]
@@ -441,12 +454,12 @@ export class Library {
     }
     if (sources.length < 2) throw new Error('Select at least two images or GIFs')
 
-    // The set carries every tag from its pages, so it shows up under all the
-    // combinations the originals belonged to.
+    // The paged item carries every tag from its pages, so it shows up under all
+    // the combinations the originals belonged to.
     const tags = [...new Set(sources.flatMap((source) => source.tags))].sort()
 
     const id = randomUUID()
-    const dirRel = `media/sets/${id}`
+    const dirRel = `media/${kind === 'comic' ? 'comics' : 'sets'}/${id}`
     const dirAbs = path.join(this.root, dirRel)
     await fs.mkdir(dirAbs, { recursive: true })
     const pages: ComicPage[] = []
@@ -479,7 +492,7 @@ export class Library {
       throw err
     }
 
-    // Reuse the first source's thumbnail so the set has a cover immediately.
+    // Reuse the first source's thumbnail so the item has a cover immediately.
     for (const source of sources) {
       const from = path.join(this.thumbsDir, `${source.id}.webp`)
       if (!existsSync(from)) continue
@@ -491,8 +504,8 @@ export class Library {
     const cover = pages[0]
     const item: MediaItem = {
       id,
-      kind: 'set',
-      title: 'Image set',
+      kind,
+      title: kind === 'comic' ? 'Comic' : 'Image set',
       file: cover.file,
       linked: false,
       bytes: total,
@@ -511,9 +524,33 @@ export class Library {
   }
 
   /**
+   * Switch existing sets and comics between the two kinds. They share the same
+   * page model, so this is metadata-only and never rewrites the files.
+   */
+  convertPagedKind(ids: string[], kind: 'comic' | 'set'): MediaItem[] {
+    const changed: MediaItem[] = []
+    for (const id of new Set(ids)) {
+      const item = this.data.items[id]
+      if (!item || (item.kind !== 'comic' && item.kind !== 'set')) continue
+      if (item.kind !== kind) {
+        item.kind = kind
+        if (item.title === 'Image set') item.title = 'Comic'
+        else if (item.title === 'Comic') item.title = 'Image set'
+        else if (kind === 'set' && item.title.endsWith(' (comic)')) {
+          item.title = item.title.slice(0, -' (comic)'.length)
+        }
+        item.updatedAt = Date.now()
+      }
+      changed.push(item)
+    }
+    if (changed.length) this.scheduleSave()
+    return changed
+  }
+
+  /**
    * Turn one long image into a comic whose pages are the renderer's slices.
    * Pages are written as lossless WebP under `media/comics/<id>/`, and the
-   * source item is left untouched so the original strip stays recoverable.
+   * source strip is moved to the trash so the library holds only the comic.
    */
   async createComicFromSlices(
     sourceId: string,
@@ -600,7 +637,11 @@ export class Library {
       inbox: false,
       aiQueue: false
     }
-    return this.addItem(item)
+    const created = this.addItem(item)
+    // Splitting replaces the source: move its file to the trash and drop it
+    // from the library. Linked originals stay on disk, as with normal delete.
+    await this.deleteItems([sourceId])
+    return created
   }
 
   updateItem(id: string, patch: Partial<MediaItem>): MediaItem | null {

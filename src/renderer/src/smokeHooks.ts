@@ -867,6 +867,7 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
     created.tags.every((tag, index) => tag === strip.tags[index])
   const modalGone = !document.querySelector('.split-modal')
   const state = useStore.getState()
+  const sourceGone = !state.lib?.items[strip.id]
 
   return {
     ok:
@@ -875,11 +876,13 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
       pages.length === 3 &&
       tagsOk &&
       modalGone &&
+      sourceGone &&
       state.view === 'library' &&
       state.typeFilter === 'comic' &&
       state.selected.has(created.id),
     stage: 'done',
-    strip: { id: strip.id, width: strip.width, height: strip.height },
+    strip: { id: strip.id, file: strip.file, width: strip.width, height: strip.height },
+    sourceGone,
     autoCuts,
     expected,
     autoOk,
@@ -895,6 +898,196 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
     tagsOk,
     modalGone,
     comicId: created.id
+  }
+}
+
+/**
+ * Select two still images and press the real Make image set / Make comic
+ * button on the given surface.
+ */
+async function uiCreatePaged(
+  surface: 'inbox' | 'library',
+  kind: 'comic' | 'set',
+  tagSources = false
+): Promise<Record<string, unknown> | null> {
+  const store = useStore.getState()
+  const lib = store.lib
+  if (!lib) return null
+  const still = (item: MediaItem): boolean => item.kind === 'image' || item.kind === 'gif'
+  let pool = Object.values(lib.items).filter(
+    (item) => still(item) && (surface === 'inbox' ? !!item.inbox : !item.inbox)
+  )
+  if (pool.length < 2) pool = Object.values(lib.items).filter(still)
+  if (pool.length < 2) return { ok: false, stage: 'targets' as const, count: pool.length }
+  const sources = pool.slice(0, 2)
+  const ids = sources.map((item) => item.id)
+
+  // Give each source a different tag so the paged item's combined tag list is
+  // observable no matter what the seed data happened to carry.
+  if (tagSources) {
+    const names = useStore.getState().lib?.tags.map((tag) => tag.name) ?? []
+    if (names.length >= 2) {
+      await useStore.getState().applyTags([ids[0]], [names[0]])
+      await useStore.getState().applyTags([ids[1]], [names[1]])
+    } else if (names.length === 1) {
+      await useStore.getState().applyTags(ids, [names[0]])
+    }
+    await wait(250)
+  }
+  const currentLib = useStore.getState().lib ?? lib
+  const expectedTags = [
+    ...new Set(ids.flatMap((id) => currentLib.items[id]?.tags ?? []))
+  ].sort()
+
+  const existing = new Set(
+    Object.values(currentLib.items)
+      .filter((item) => item.kind === kind)
+      .map((item) => item.id)
+  )
+  const action =
+    surface === 'inbox'
+      ? kind === 'comic'
+        ? 'inbox-create-comic'
+        : 'inbox-create-set'
+      : kind === 'comic'
+        ? 'bulk-create-comic'
+        : 'bulk-create-set'
+  useStore.getState().setView(surface)
+  useStore.getState().select(ids, 'replace')
+  await wait(400)
+  const button = document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
+  if (!button) return { ok: false, stage: 'button' as const }
+  if (button.disabled) return { ok: false, stage: 'disabled' as const }
+  const before = Object.keys(currentLib.items).length
+  button.click()
+  const created = await waitFor(() => {
+    const items = Object.values(useStore.getState().lib?.items ?? {})
+    return (
+      items.find(
+        (item) => item.kind === kind && !existing.has(item.id) && !ids.includes(item.id)
+      ) ?? null
+    )
+  }, 5000)
+  await wait(350)
+  const state = useStore.getState()
+  const filterButton = document.querySelector<HTMLElement>(`[data-filter="${kind}"]`)
+  const filter = filterButton
+    ? {
+        present: true,
+        active: filterButton.classList.contains('is-active'),
+        text: filterButton.textContent?.trim() ?? ''
+      }
+    : { present: false, active: false, text: '' }
+  const sourceInbox = sources.map((item) => !!item.inbox)
+  const tagsOk =
+    !!created &&
+    created.tags.length === expectedTags.length &&
+    created.tags.every((tag, index) => tag === expectedTags[index])
+  if (created) useStore.getState().setTypeFilter('all')
+  return {
+    ok:
+      !!created &&
+      state.view === 'library' &&
+      state.typeFilter === kind &&
+      filter.present &&
+      filter.active &&
+      state.selected.has(created.id) &&
+      (created.pages?.length ?? 0) >= 2 &&
+      tagsOk,
+    stage: 'done' as const,
+    surface,
+    kind,
+    action,
+    ids,
+    before,
+    after: Object.keys(state.lib?.items ?? {}).length,
+    view: state.view,
+    typeFilter: state.typeFilter,
+    filter,
+    expectedTags,
+    tagsOk,
+    selected: [...state.selected],
+    created: created
+      ? {
+          id: created.id,
+          kind: created.kind,
+          title: created.title,
+          file: created.file,
+          coverIndex: created.coverIndex,
+          pages: created.pages?.length ?? 0,
+          pageFiles: created.pages?.map((page) => page.file) ?? [],
+          pageBytes: created.pages?.map((page) => page.bytes) ?? [],
+          bytes: created.bytes,
+          inbox: !!created.inbox,
+          tags: created.tags,
+          sha256: created.sha256 ?? null,
+          phash: created.phash ?? null
+        }
+      : null,
+    sources: sources.map((item) => ({
+      id: item.id,
+      file: item.file,
+      bytes: item.bytes,
+      inbox: !!item.inbox
+    })),
+    sourceInbox
+  }
+}
+
+/**
+ * Select one set/comic and press the real bulk conversion button. The item id
+ * and page list must survive; only the kind and the active filter change.
+ */
+async function uiConvertPaged(
+  kind: 'comic' | 'set',
+  id?: string
+): Promise<Record<string, unknown>> {
+  const lib = useStore.getState().lib
+  if (!lib) return { ok: false, stage: 'library' as const }
+  const fromKind = kind === 'comic' ? 'set' : 'comic'
+  const target = id
+    ? lib.items[id]
+    : Object.values(lib.items).find(
+        (item) => item.kind === fromKind && (fromKind !== 'set' || item.title === 'Image set')
+      ) ?? Object.values(lib.items).find((item) => item.kind === fromKind)
+  if (!target || target.kind !== fromKind) {
+    return { ok: false, stage: 'target' as const, fromKind, kind }
+  }
+  useStore.getState().setView('library')
+  useStore.getState().setTypeFilter('all')
+  useStore.getState().select([target.id], 'replace')
+  await wait(400)
+  const button = document.querySelector<HTMLButtonElement>('[data-action="bulk-convert-paged"]')
+  if (!button) return { ok: false, stage: 'button' as const, target: target.id }
+  if (button.disabled) return { ok: false, stage: 'disabled' as const, target: target.id }
+  const label = button.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+  const pagesBefore = target.pages?.length ?? 0
+  button.click()
+  const converted = await waitFor(() => {
+    const item = useStore.getState().lib?.items[target.id]
+    return item && item.kind === kind ? item : null
+  }, 5000)
+  await wait(350)
+  const state = useStore.getState()
+  const filterButton = document.querySelector<HTMLElement>(`[data-filter="${kind}"]`)
+  return {
+    ok:
+      !!converted &&
+      converted.id === target.id &&
+      (converted.pages?.length ?? 0) === pagesBefore &&
+      state.typeFilter === kind &&
+      state.selected.has(target.id) &&
+      !!filterButton?.classList.contains('is-active'),
+    stage: 'done' as const,
+    target: target.id,
+    fromKind,
+    kind,
+    label,
+    pages: converted?.pages?.length ?? 0,
+    title: converted?.title ?? '',
+    typeFilter: state.typeFilter,
+    selected: [...state.selected],
+    filterActive: !!filterButton?.classList.contains('is-active')
   }
 }
 
@@ -1309,116 +1502,14 @@ export function installSmokeHooks(): void {
         counter: document.querySelector('.viewer-bar .mono')?.textContent?.trim() ?? ''
       }
     },
-    /** Select two images and use the real create-set button on a given surface. */
-    uiCreateSet: async (surface: 'inbox' | 'library', tagSources = false) => {
-      const store = useStore.getState()
-      const lib = store.lib
-      if (!lib) return null
-      const still = (item: MediaItem): boolean => item.kind === 'image' || item.kind === 'gif'
-      let pool = Object.values(lib.items).filter(
-        (item) => still(item) && (surface === 'inbox' ? !!item.inbox : !item.inbox)
-      )
-      if (pool.length < 2) pool = Object.values(lib.items).filter(still)
-      if (pool.length < 2) return { ok: false, stage: 'targets' as const, count: pool.length }
-      const sources = pool.slice(0, 2)
-      const ids = sources.map((item) => item.id)
-
-      // Give each source a different tag so the set's combined tag list is
-      // observable no matter what the seed data happened to carry.
-      if (tagSources) {
-        const names = useStore.getState().lib?.tags.map((tag) => tag.name) ?? []
-        if (names.length >= 2) {
-          await useStore.getState().applyTags([ids[0]], [names[0]])
-          await useStore.getState().applyTags([ids[1]], [names[1]])
-        } else if (names.length === 1) {
-          await useStore.getState().applyTags(ids, [names[0]])
-        }
-        await wait(250)
-      }
-      const currentLib = useStore.getState().lib ?? lib
-      const expectedTags = [
-        ...new Set(ids.flatMap((id) => currentLib.items[id]?.tags ?? []))
-      ].sort()
-
-      const existingSets = new Set(
-        Object.values(currentLib.items)
-          .filter((item) => item.kind === 'set')
-          .map((item) => item.id)
-      )
-      const action = surface === 'inbox' ? 'inbox-create-set' : 'bulk-create-set'
-      useStore.getState().setView(surface)
-      useStore.getState().select(ids, 'replace')
-      await wait(400)
-      const button = document.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
-      if (!button) return { ok: false, stage: 'button' as const }
-      if (button.disabled) return { ok: false, stage: 'disabled' as const }
-      const before = Object.keys(currentLib.items).length
-      button.click()
-      const created = await waitFor(() => {
-        const items = Object.values(useStore.getState().lib?.items ?? {})
-        return items.find(
-          (item) => item.kind === 'set' && !existingSets.has(item.id) && !ids.includes(item.id)
-        ) ?? null
-      }, 5000)
-      await wait(350)
-      const state = useStore.getState()
-      const filterButton = document.querySelector<HTMLElement>('[data-filter="set"]')
-      const filter = filterButton
-        ? {
-            present: true,
-            active: filterButton.classList.contains('is-active'),
-            text: filterButton.textContent?.trim() ?? ''
-          }
-        : { present: false, active: false, text: '' }
-      const sourceInbox = sources.map((item) => !!item.inbox)
-      const tagsOk =
-        !!created &&
-        created.tags.length === expectedTags.length &&
-        created.tags.every((tag, index) => tag === expectedTags[index])
-      if (created) useStore.getState().setTypeFilter('all')
-      return {
-        ok:
-          !!created &&
-          state.view === 'library' &&
-          state.typeFilter === 'set' &&
-          filter.present &&
-          filter.active &&
-          state.selected.has(created.id) &&
-          (created.pages?.length ?? 0) >= 2 &&
-          tagsOk,
-        stage: 'done' as const,
-        surface,
-        action,
-        ids,
-        before,
-        after: Object.keys(state.lib?.items ?? {}).length,
-        view: state.view,
-        typeFilter: state.typeFilter,
-        filter,
-        expectedTags,
-        tagsOk,
-        selected: [...state.selected],
-        created: created
-          ? {
-              id: created.id,
-              kind: created.kind,
-              title: created.title,
-              file: created.file,
-              coverIndex: created.coverIndex,
-              pages: created.pages?.length ?? 0,
-              pageFiles: created.pages?.map((page) => page.file) ?? [],
-              pageBytes: created.pages?.map((page) => page.bytes) ?? [],
-              bytes: created.bytes,
-              inbox: !!created.inbox,
-              tags: created.tags,
-              sha256: created.sha256 ?? null,
-              phash: created.phash ?? null
-            }
-          : null,
-        sources: sources.map((item) => ({ id: item.id, file: item.file, bytes: item.bytes, inbox: !!item.inbox })),
-        sourceInbox
-      }
-    },
+    /** Select two images and use the real Make image set button. */
+    uiCreateSet: (surface: 'inbox' | 'library', tagSources = false) =>
+      uiCreatePaged(surface, 'set', tagSources),
+    /** Select two images and use the real Make comic button. */
+    uiCreateComic: (surface: 'inbox' | 'library', tagSources = false) =>
+      uiCreatePaged(surface, 'comic', tagSources),
+    /** Select a set/comic and use the real bulk kind-conversion button. */
+    uiConvertPaged,
     /** Open an image set in the same reader used by comics and page through it. */
     uiReadSet: async (id: string) => {
       useStore.getState().setReader(id)

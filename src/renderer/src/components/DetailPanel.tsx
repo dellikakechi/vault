@@ -383,6 +383,18 @@ export function DetailPanel(): React.JSX.Element | null {
                 <button className="btn" onClick={() => setCoverTool(item.id)}>
                   <Icon name="image" size={14} /> Set cover
                 </button>
+                <button
+                  className="btn"
+                  data-action="detail-convert-paged"
+                  onClick={() =>
+                    void useStore
+                      .getState()
+                      .convertPaged([item.id], item.kind === 'comic' ? 'set' : 'comic')
+                  }
+                >
+                  <Icon name={item.kind === 'comic' ? 'grid' : 'book'} size={14} />{' '}
+                  {item.kind === 'comic' ? 'Convert to image set' : 'Convert to comic'}
+                </button>
               </>
             ) : null}
             {item.kind === 'video' ? (

@@ -28,6 +28,10 @@ export interface VaultApi {
   updateItem(id: string, patch: Partial<MediaItem>): Promise<MediaItem | null>
   deleteItems(ids: string[]): Promise<{ removed: number; kept: number }>
   createImageSet(ids: string[]): Promise<MediaItem | null>
+  /** Turn selected images/GIFs into a comic in selection order. */
+  createComic(ids: string[]): Promise<MediaItem | null>
+  /** Switch sets/comics between the two kinds without rewriting files. */
+  convertPaged(ids: string[], kind: 'comic' | 'set'): Promise<MediaItem[]>
   /** Turn a long image into a comic whose pages are the supplied slices. */
   createSplitComic(
     sourceId: string,

@@ -1958,7 +1958,8 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
       autoCuts?: number[]
       expected?: number[]
       comicId?: string
-      strip?: { height: number }
+      sourceGone?: boolean
+      strip?: { file: string; height: number }
     }
     console.log('[split]', JSON.stringify(split))
     if (!split?.ok) {
@@ -1986,6 +1987,136 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         head.subarray(0, 4).toString('ascii') === 'RIFF' &&
         head.subarray(8, 12).toString('ascii') === 'WEBP'
       if (!webp) throw new Error(`Split page is not a WebP file: ${rel}`)
+    }
+
+    // Splitting must remove the source strip from the library and move its
+    // original file to the trash.
+    const sourceRel = split.strip?.file ?? ''
+    const sourceBase = path.basename(sourceRel)
+    const sourceOnDisk = await fs
+      .stat(path.join(convertRoot, sourceRel))
+      .then(() => true)
+      .catch(() => false)
+    const trashAfterSplit = await fs.readdir(path.join(convertRoot, 'trash'))
+    const sourceTrashed = trashAfterSplit.some((name) => name.endsWith(sourceBase))
+    console.log(
+      '[split-source]',
+      JSON.stringify({ sourceRel, sourceGone: split.sourceGone, sourceOnDisk, sourceTrashed })
+    )
+    if (!split.sourceGone || sourceOnDisk || !sourceTrashed) {
+      throw new Error(
+        `Split did not remove the original image: ${JSON.stringify({
+          sourceRel,
+          sourceGone: split.sourceGone,
+          sourceOnDisk,
+          sourceTrashed
+        })}`
+      )
+    }
+
+    // Multiple images -> comic, from both the library and the inbox.
+    const comicFromLibrary = (await win.webContents.executeJavaScript(
+      'window.__vault.uiCreateComic("library", true)'
+    )) as SetResult
+    await wait(900)
+    await shot(win, '19-comic-from-images')
+    const comicFromInbox = (await win.webContents.executeJavaScript(
+      'window.__vault.uiCreateComic("inbox", true)'
+    )) as SetResult
+    await wait(700)
+    await shot(win, '20-comic-from-inbox')
+
+    let comicDisk: {
+      prefix: boolean
+      pages: { rel: string; exists: boolean; bytes: number }[]
+      originalsIntact: boolean
+    } | null = null
+    if (comicFromLibrary?.created) {
+      const created = comicFromLibrary.created
+      const pages = await Promise.all(
+        created.pageFiles.map(async (rel) => {
+          try {
+            const stat = await fs.stat(path.join(smokeRoot, rel))
+            return { rel, exists: true, bytes: stat.size }
+          } catch {
+            return { rel, exists: false, bytes: 0 }
+          }
+        })
+      )
+      const originals = await Promise.all(
+        (comicFromLibrary.sources ?? []).map(async (source) => {
+          const abs = path.isAbsolute(source.file)
+            ? source.file
+            : path.join(smokeRoot, source.file)
+          try {
+            const stat = await fs.stat(abs)
+            return { file: source.file, exists: true, bytes: stat.size }
+          } catch {
+            return { file: source.file, exists: false, bytes: 0 }
+          }
+        })
+      )
+      comicDisk = {
+        prefix: created.pageFiles.every((rel) => rel.startsWith(`media/comics/${created.id}/`)),
+        pages,
+        originalsIntact: originals.every(
+          (entry, index) =>
+            entry.exists && entry.bytes === (comicFromLibrary.sources?.[index]?.bytes ?? -1)
+        )
+      }
+    }
+
+    // Sets and comics can be flipped from the bulk bar in both directions.
+    const setToComic = (await win.webContents.executeJavaScript(
+      'window.__vault.uiConvertPaged("comic")'
+    )) as {
+      ok: boolean
+      stage: string
+      target?: string
+      label?: string
+      title?: string
+      pages?: number
+      typeFilter?: string
+    }
+    const comicToSet = (await win.webContents.executeJavaScript(
+      `window.__vault.uiConvertPaged("set", ${JSON.stringify(setToComic.target ?? null)})`
+    )) as typeof setToComic
+    await wait(500)
+    await shot(win, '21-paged-converted')
+    console.log(
+      '[comic-create]',
+      JSON.stringify({ comicFromLibrary, comicFromInbox, comicDisk })
+    )
+    console.log('[paged-convert]', JSON.stringify({ setToComic, comicToSet }))
+
+    for (const result of [comicFromLibrary, comicFromInbox]) {
+      if (!result?.ok || !result.created) {
+        throw new Error(`Make-comic action failed: ${JSON.stringify(result)}`)
+      }
+      if (result.created.kind !== 'comic' || result.created.pages !== 2) {
+        throw new Error(`Make-comic produced the wrong item: ${JSON.stringify(result.created)}`)
+      }
+      if (!result.tagsOk || !result.created.tags.length) {
+        throw new Error(`Comic did not inherit its sources' tags: ${JSON.stringify(result)}`)
+      }
+    }
+    if (!comicDisk?.prefix || !comicDisk.pages.every((page) => page.exists && page.bytes > 0)) {
+      throw new Error(`Comic pages were not stored in media/comics: ${JSON.stringify(comicDisk)}`)
+    }
+    if (!comicDisk.originalsIntact) {
+      throw new Error(`Creating a comic damaged the originals: ${JSON.stringify(comicDisk)}`)
+    }
+    if (!setToComic.ok || setToComic.typeFilter !== 'comic' || setToComic.title !== 'Comic') {
+      throw new Error(`Set did not convert to a comic: ${JSON.stringify(setToComic)}`)
+    }
+    if (!setToComic.label?.includes('To comic')) {
+      throw new Error(`Bulk bar has the wrong conversion label: ${JSON.stringify(setToComic)}`)
+    }
+    if (!comicToSet.ok || comicToSet.typeFilter !== 'set' || comicToSet.title !== 'Image set') {
+      throw new Error(`Comic did not convert to an image set: ${JSON.stringify(comicToSet)}`)
+    }
+    if (!comicToSet.label?.includes('To image set')) {
+      throw new Error(`Bulk bar has the wrong conversion label: ${JSON.stringify(comicToSet)}`)
     }
 
     console.log('[smoke] complete')

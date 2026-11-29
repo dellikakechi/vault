@@ -425,6 +425,21 @@ export function registerIpc(): void {
     return item
   })
 
+  ipcMain.handle('comic:create', async (_e, ids: string[]) => {
+    const l = currentLibrary()
+    const item = await l.createComicFromImages(ids)
+    await l.flush()
+    return item
+  })
+
+  ipcMain.handle('paged:convert', async (_e, ids: string[], kind: 'comic' | 'set') => {
+    if (kind !== 'comic' && kind !== 'set') throw new Error('Unknown paged kind')
+    const l = currentLibrary()
+    const items = l.convertPagedKind(ids, kind)
+    await l.flush()
+    return items
+  })
+
   ipcMain.handle(
     'comic:split',
     async (_e, sourceId: string, pages: SplitPage[], thumb?: ArrayBuffer) => {

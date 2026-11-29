@@ -341,8 +341,8 @@ export function ComicSplitter(): React.JSX.Element | null {
           <div className="split-hint">
             <Icon name="layers" size={13} />
             <span>
-              Drag a bar to move the cut, or use its × to remove it. The original image stays in
-              your library; the new comic gets its tags.
+              Drag a bar to move the cut, or use its × to remove it. The original image is moved to
+              the trash; the new comic gets its tags.
             </span>
           </div>
         </aside>

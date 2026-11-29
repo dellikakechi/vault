@@ -403,6 +403,14 @@ export function InboxCanvas({
   const canCreateSet =
     selectedItems.length >= 2 &&
     selectedItems.every((i) => i.kind === 'image' || i.kind === 'gif')
+  const pagedSelection =
+    selectedItems.length > 0 &&
+    selectedItems.every((i) => i.kind === 'comic' || i.kind === 'set')
+  const convertTarget: 'comic' | 'set' | null = pagedSelection
+    ? selectedItems.some((i) => i.kind === 'set')
+      ? 'comic'
+      : 'set'
+    : null
   const splitSource =
     selectedItems.length === 1 && selectedItems[0].kind === 'image' ? selectedItems[0] : null
 
@@ -660,6 +668,26 @@ export function InboxCanvas({
           >
             <Icon name="grid" size={13} /> Make image set
           </button>
+          <button
+            className="btn btn-sm btn-ghost"
+            data-action="inbox-create-comic"
+            disabled={!canCreateSet}
+            title="Turn the selected images into a comic, in selection order"
+            onClick={() => void useStore.getState().createComic([...selected])}
+          >
+            <Icon name="book" size={13} /> Make comic
+          </button>
+          {convertTarget ? (
+            <button
+              className="btn btn-sm btn-ghost"
+              data-action="inbox-convert-paged"
+              title={`Convert the selected ${convertTarget === 'comic' ? 'sets' : 'comics'} to ${convertTarget === 'comic' ? 'comics' : 'image sets'}`}
+              onClick={() => void useStore.getState().convertPaged([...selected], convertTarget)}
+            >
+              <Icon name={convertTarget === 'comic' ? 'book' : 'grid'} size={13} />{' '}
+              {convertTarget === 'comic' ? 'To comic' : 'To image set'}
+            </button>
+          ) : null}
           <button
             className="btn btn-sm btn-ghost"
             data-action="inbox-split-comic"

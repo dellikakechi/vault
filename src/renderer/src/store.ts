@@ -138,6 +138,8 @@ interface AppState {
   setTagCategory: (tagId: string, categoryId: string | null) => Promise<void>
   deleteItems: (ids: string[]) => Promise<void>
   createImageSet: (ids: string[]) => Promise<MediaItem | null>
+  createComic: (ids: string[]) => Promise<MediaItem | null>
+  convertPaged: (ids: string[], kind: 'comic' | 'set') => Promise<MediaItem[]>
   createSplitComic: (
     sourceId: string,
     pages: SplitPage[],
@@ -574,14 +576,76 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  createComic: async (ids) => {
+    try {
+      const item = await window.vault.createComic(ids)
+      if (!item) return null
+      set((s) => {
+        if (!s.lib) return {}
+        return {
+          lib: { ...s.lib, items: { ...s.lib.items, [item.id]: item } },
+          view: 'library',
+          typeFilter: 'comic',
+          selected: new Set([item.id]),
+          viewOrder: [item.id],
+          detailId: null,
+          search: '',
+          tagFilter: [],
+          focusTag: null
+        }
+      })
+      get().toast(`Created a comic with ${item.pages?.length ?? 0} pages`, 'success')
+      return item
+    } catch (err) {
+      get().toast(err instanceof Error ? err.message : 'Could not create comic', 'error')
+      return null
+    }
+  },
+
+  convertPaged: async (ids, kind) => {
+    try {
+      const items = await window.vault.convertPaged(ids, kind)
+      if (!items.length) return []
+      set((s) => {
+        if (!s.lib) return {}
+        const map = { ...s.lib.items }
+        for (const item of items) map[item.id] = item
+        const detailId =
+          s.detailId && items.some((item) => item.id === s.detailId) ? s.detailId : null
+        return {
+          lib: { ...s.lib, items: map },
+          selected: new Set(items.map((item) => item.id)),
+          viewOrder: items.map((item) => item.id),
+          detailId,
+          ...(s.view === 'library' ? { typeFilter: kind } : {})
+        }
+      })
+      get().toast(
+        `Converted ${items.length} item${items.length === 1 ? '' : 's'} to ${
+          kind === 'comic' ? 'comic' : 'image set'
+        }${items.length === 1 ? '' : 's'}`,
+        'success'
+      )
+      return items
+    } catch (err) {
+      get().toast(err instanceof Error ? err.message : 'Could not convert item', 'error')
+      return []
+    }
+  },
+
   createSplitComic: async (sourceId, pages, thumb) => {
     try {
       const item = await window.vault.createSplitComic(sourceId, pages, thumb)
       if (!item) return null
       set((s) => {
         if (!s.lib) return {}
+        const items = { ...s.lib.items }
+        // The main process moved the source strip to the trash; drop it here
+        // too so the UI updates without a reload.
+        delete items[sourceId]
+        items[item.id] = item
         return {
-          lib: { ...s.lib, items: { ...s.lib.items, [item.id]: item } },
+          lib: { ...s.lib, items },
           view: 'library',
           typeFilter: 'comic',
           selected: new Set([item.id]),
@@ -594,7 +658,7 @@ export const useStore = create<AppState>((set, get) => ({
         }
       })
       get().toast(
-        `Split into a comic with ${item.pages?.length ?? 0} pages`,
+        `Split into a comic with ${item.pages?.length ?? 0} pages; original moved to trash`,
         'success'
       )
       return item

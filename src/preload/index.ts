@@ -13,6 +13,8 @@ const api: VaultApi = {
   updateItem: (id, patch) => ipcRenderer.invoke('item:update', id, patch),
   deleteItems: (ids) => ipcRenderer.invoke('item:delete', ids),
   createImageSet: (ids) => ipcRenderer.invoke('set:create', ids),
+  createComic: (ids) => ipcRenderer.invoke('comic:create', ids),
+  convertPaged: (ids, kind) => ipcRenderer.invoke('paged:convert', ids, kind),
   createSplitComic: (sourceId, pages, thumb) =>
     ipcRenderer.invoke('comic:split', sourceId, pages, thumb),
   trashInfo: () => ipcRenderer.invoke('trash:info'),

@@ -1,7 +1,7 @@
 {
   "name": "vault",
   "productName": "Vault",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "A local-first media library for images, comics, GIFs and video.",
   "author": "Ian",
