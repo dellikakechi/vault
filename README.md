@@ -32,7 +32,8 @@ are not code-signed yet. Choose **More info → Run anyway**.
 - Image sets and custom video thumbnails
 - Split a long webtoon-style image into a multi-page comic with draggable,
   auto-detected page breaks
-- Comic reader and full-screen image viewer
+- Comic reader and full-screen viewer for images, GIFs, and video — double-click
+  any item to open it full screen, or single-click for details
 - AI-assisted tagging through a local or remote model of your choice
 
 ## Development

@@ -98,6 +98,8 @@ interface AppState {
   setSplitTool: (id: string | null) => void
   setReader: (id: string | null) => void
   setViewer: (id: string | null) => void
+  /** Open an item in its full-screen surface: viewer for stills/video, reader for paged items. */
+  openFullscreen: (id: string) => void
   setCompareGroup: (group: DuplicateGroup | null) => void
   setViewOrder: (ids: string[]) => void
   toggleCategoryExpanded: (id: string) => void
@@ -234,6 +236,19 @@ export const useStore = create<AppState>((set, get) => ({
   setSplitTool: (splitToolId) => set({ splitToolId }),
   setReader: (readerId) => set({ readerId }),
   setViewer: (viewerId) => set({ viewerId }),
+  openFullscreen: (id) =>
+    set((s) => {
+      const item = s.lib?.items[id]
+      if (!item) return {}
+      const paged = item.kind === 'comic' || item.kind === 'set'
+      return {
+        // Keep the right panel populated behind the overlay so closing the
+        // full-screen surface returns to the item's details.
+        detailId: id,
+        readerId: paged ? id : null,
+        viewerId: paged ? null : id
+      }
+    }),
   setCompareGroup: (compareGroup) => set({ compareGroup }),
   setViewOrder: (ids) =>
     set((s) => {

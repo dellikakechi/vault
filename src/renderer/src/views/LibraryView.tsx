@@ -176,6 +176,9 @@ export function LibraryView({ onImport }: { onImport: (kind: 'files' | 'folder')
   }
 
   function onCardClick(e: React.MouseEvent, item: MediaItem, index: number): void {
+    // The second click of a double-click opens full screen; do not let it
+    // toggle the selection that the first click just made.
+    if (e.detail > 1) return
     const store = useStore.getState()
     if (e.shiftKey && lastIndex.current >= 0) {
       const a = Math.min(lastIndex.current, index)
@@ -196,6 +199,12 @@ export function LibraryView({ onImport }: { onImport: (kind: 'files' | 'folder')
   function previewCard(e: React.MouseEvent, item: MediaItem): void {
     e.stopPropagation()
     useStore.getState().setDetail(item.id)
+  }
+
+  /** Double-click anywhere on the card opens the item's full-screen surface. */
+  function fullscreenCard(e: React.MouseEvent, item: MediaItem): void {
+    e.stopPropagation()
+    useStore.getState().openFullscreen(item.id)
   }
 
   function toggleCard(e: React.MouseEvent, item: MediaItem): void {
@@ -539,6 +548,7 @@ export function LibraryView({ onImport }: { onImport: (kind: 'files' | 'folder')
                   index={index}
                   selected={selected.has(item.id)}
                   onClick={(e) => onCardClick(e, item, index)}
+                  onDoubleClick={(e) => fullscreenCard(e, item)}
                   onPreview={(e) => previewCard(e, item)}
                   onToggle={(e) => toggleCard(e, item)}
                 />
@@ -640,6 +650,7 @@ function Card({
   index,
   selected,
   onClick,
+  onDoubleClick,
   onPreview,
   onToggle
 }: {
@@ -647,6 +658,7 @@ function Card({
   index: number
   selected: boolean
   onClick: (e: React.MouseEvent) => void
+  onDoubleClick: (e: React.MouseEvent) => void
   onPreview: (e: React.MouseEvent) => void
   onToggle: (e: React.MouseEvent) => void
 }): React.JSX.Element {
@@ -673,6 +685,7 @@ function Card({
       className={cx('card', selected && 'is-selected')}
       data-id={item.id}
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       style={{ animationDelay: `${Math.min(index, 14) * 16}ms` }}
     >
       <div

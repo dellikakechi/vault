@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo } from 'react'
-import { fileUrl } from '@shared/api'
+import { fileUrl, thumbUrl } from '@shared/api'
 import { useItem, useStore } from '../store'
 import { Icon } from './Icon'
 
 /**
- * Full-screen image/GIF viewer opened from the detail preview. The window goes
- * into full screen while it is open, which hides the native caption buttons, so
- * the viewer's own close button is the only X on screen.
+ * Full-screen media viewer opened from a double-click or the detail preview.
+ * The window goes into full screen while it is open, which hides the native
+ * caption buttons, so the viewer's own close button is the only X on screen.
  *
- * Left/right cycle through every image and GIF in the active view's current
- * filter, in the same order the view displays them.
+ * Left/right cycle through every image, GIF, and video in the active view's
+ * current filter, in the same order the view displays them.
  */
 export function ImageViewer(): React.JSX.Element | null {
   const id = useStore((s) => s.viewerId)
@@ -29,7 +29,9 @@ export function ImageViewer(): React.JSX.Element | null {
       const candidate = items[candidateId]
       if (!candidate || seen.has(candidateId)) continue
       seen.add(candidateId)
-      if (candidate.kind === 'image' || candidate.kind === 'gif') out.push(candidate)
+      if (candidate.kind === 'image' || candidate.kind === 'gif' || candidate.kind === 'video') {
+        out.push(candidate)
+      }
     }
     // Opened from a view that does not publish an order (duplicates, AI):
     // keep the viewer usable with just the open item.
@@ -87,7 +89,19 @@ export function ImageViewer(): React.JSX.Element | null {
         if (e.target === e.currentTarget) close()
       }}
     >
-      <img src={fileUrl(item.file)} alt={item.title} draggable={false} />
+      {item.kind === 'video' ? (
+        <video
+          key={item.id}
+          src={fileUrl(item.file)}
+          poster={thumbUrl(item)}
+          controls
+          autoPlay
+          loop
+          playsInline
+        />
+      ) : (
+        <img src={fileUrl(item.file)} alt={item.title} draggable={false} />
+      )}
 
       {stepable ? (
         <>

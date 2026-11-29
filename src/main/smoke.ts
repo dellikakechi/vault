@@ -980,6 +980,51 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
         `Library thumbnail/body click zones are wrong: ${JSON.stringify(cardZones)}`
       )
     }
+
+    // Double-click opens the full-screen surface immediately: viewer for stills
+    // and video, reader for paged items, with the detail panel behind it.
+    const doubleClickCases: {
+      surface: 'inbox' | 'library'
+      kind: 'image' | 'gif' | 'video' | 'comic' | 'set'
+      shot?: string
+    }[] = [
+      { surface: 'library', kind: 'image' },
+      { surface: 'library', kind: 'comic' },
+      { surface: 'library', kind: 'video', shot: '05f-double-click-video' },
+      { surface: 'inbox', kind: 'image' }
+    ]
+    const doubleClickResults: {
+      ok: boolean
+      stage: string
+      id?: string
+      kind?: string
+      surface?: string
+      detail?: string | null
+      viewer?: string | null
+      reader?: string | null
+      selected?: string[]
+      video?: { present: boolean; paused: boolean } | null
+      counter?: string
+    }[] = []
+    for (const item of doubleClickCases) {
+      const result = await win.webContents.executeJavaScript(
+        `window.__vault.uiDoubleClickFullscreen(${JSON.stringify(item.surface)}, ${JSON.stringify(item.kind)})`
+      )
+      doubleClickResults.push(result)
+      if (item.shot && result?.ok) {
+        await wait(350)
+        await shot(win, item.shot)
+      }
+      await win.webContents.executeJavaScript('window.__vault.closeOverlays()')
+      await waitForFullScreen(win, false)
+      await wait(250)
+    }
+    console.log('[double-click]', JSON.stringify(doubleClickResults))
+    for (const result of doubleClickResults) {
+      if (!result?.ok) {
+        throw new Error(`Double-click did not open the right full screen: ${JSON.stringify(result)}`)
+      }
+    }
     await win.webContents.executeJavaScript('window.__vault.go("library")')
 
     const setFromInbox = (await win.webContents.executeJavaScript(

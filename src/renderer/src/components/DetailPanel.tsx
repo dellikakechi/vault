@@ -18,8 +18,9 @@ export function DetailPanel(): React.JSX.Element | null {
   const setCoverTool = useStore((s) => s.setCoverTool)
   const setSplitTool = useStore((s) => s.setSplitTool)
   const setReader = useStore((s) => s.setReader)
-  const setViewer = useStore((s) => s.setViewer)
-  const canViewFullscreen = item?.kind === 'image' || item?.kind === 'gif'
+  const openFullscreen = useStore((s) => s.openFullscreen)
+  const canViewFullscreen =
+    item?.kind === 'image' || item?.kind === 'gif' || item?.kind === 'video'
 
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
@@ -123,9 +124,7 @@ export function DetailPanel(): React.JSX.Element | null {
       <div className="detail-scroll">
         <div
           className="detail-preview"
-          onDoubleClick={() => {
-            if (canViewFullscreen) setViewer(item.id)
-          }}
+          onDoubleClick={() => openFullscreen(item.id)}
         >
           {item.kind === 'video' ? (
             <video
@@ -159,7 +158,7 @@ export function DetailPanel(): React.JSX.Element | null {
               data-action="detail-fullscreen"
               title="Full screen"
               aria-label="Full screen"
-              onClick={() => setViewer(item.id)}
+              onClick={() => openFullscreen(item.id)}
             >
               <Icon name="fit" size={14} />
             </button>

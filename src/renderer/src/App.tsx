@@ -102,6 +102,7 @@ export default function App(): React.JSX.Element {
       if (e.key === 'Escape') {
         const store = useStore.getState()
         if (store.confirm) return store.closeConfirm()
+        if (store.viewerId) return store.setViewer(null)
         if (store.readerId) return store.setReader(null)
         if (store.videoToolId) return store.setVideoTool(null)
         if (store.coverToolId) return store.setCoverTool(null)
@@ -113,7 +114,7 @@ export default function App(): React.JSX.Element {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {
         const store = useStore.getState()
-        if (store.confirm || store.readerId || store.videoToolId || store.coverToolId || store.splitToolId || store.detailId || store.tagManagerOpen) return
+        if (store.confirm || store.viewerId || store.readerId || store.videoToolId || store.coverToolId || store.splitToolId || store.detailId || store.tagManagerOpen) return
         if (!store.selected.size) return
         e.preventDefault()
         const ids = [...store.selected]

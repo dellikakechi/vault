@@ -35,7 +35,7 @@ export function InboxCanvas({
 }): React.JSX.Element {
   const selected = useStore((s) => s.selected)
   const lib = useStore((s) => s.lib)
-  const setDetail = useStore((s) => s.setDetail)
+  const openFullscreen = useStore((s) => s.openFullscreen)
   const manual = useStore((s) => s.manual)
   const updateManual = useStore((s) => s.updateManual)
   const lastBatch = useStore((s) => s.lastBatch)
@@ -488,7 +488,7 @@ export function InboxCanvas({
               onPointerDown={(e) => onTilePointerDown(e, item)}
               onPointerMove={onTilePointerMove}
               onPointerUp={(e) => onTilePointerUp(e, item)}
-              onDoubleClick={() => setDetail(item.id)}
+              onDoubleClick={() => openFullscreen(item.id)}
               title={item.title}
             >
               <TileMedia item={item} />

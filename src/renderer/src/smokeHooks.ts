@@ -967,7 +967,11 @@ export function installSmokeHooks(): void {
       const item = lib.items[store.viewerId]
       const queue = store.viewOrder
         .map((id) => lib.items[id])
-        .filter((candidate) => !!candidate && (candidate.kind === 'image' || candidate.kind === 'gif'))
+        .filter(
+          (candidate) =>
+            !!candidate &&
+            (candidate.kind === 'image' || candidate.kind === 'gif' || candidate.kind === 'video')
+        )
       return {
         id: store.viewerId,
         file: item?.file ?? '',
@@ -1213,6 +1217,97 @@ export function installSmokeHooks(): void {
       }
       useStore.getState().clearSelection()
       return result
+    },
+    /**
+     * Double-click an item the way a user does and check that it opens the
+     * right full-screen surface: viewer for stills and video, reader for paged
+     * items, with the detail panel populated behind it.
+     */
+    uiDoubleClickFullscreen: async (surface: 'inbox' | 'library', kind: MediaItem['kind']) => {
+      const store = useStore.getState()
+      const lib = store.lib
+      if (!lib) return { ok: false, stage: 'library' as const }
+      store.setView(surface)
+      store.setTypeFilter('all')
+      store.clearSelection()
+      store.setDetail(null)
+      store.setViewer(null)
+      store.setReader(null)
+      await wait(450)
+
+      const matches = (item: MediaItem): boolean =>
+        item.kind === kind && (surface === 'inbox' ? !!item.inbox : true)
+      let target = Object.values(lib.items).find(matches)
+      if (!target && surface === 'inbox') {
+        target = Object.values(lib.items).find((item) => item.kind === kind)
+      }
+      if (!target) return { ok: false, stage: 'target' as const, kind, surface }
+
+      if (surface === 'inbox') {
+        useStore.getState().placeInboxBatch([target.id])
+        await wait(900)
+      }
+
+      const selector = surface === 'inbox' ? '.tile' : '.library .card'
+      const findHost = (): HTMLElement | null =>
+        document.querySelector<HTMLElement>(`${selector}[data-id="${target!.id}"]`)
+      let host = findHost()
+      if (!host && surface === 'inbox') {
+        document.querySelector<HTMLButtonElement>('button[title="Fit to view"]')?.click()
+        await wait(700)
+        host = findHost()
+      }
+      if (!host && surface === 'library') {
+        // The library can be showing a filtered subset; fall back to any card
+        // of this kind that is actually mounted.
+        const alt = Object.values(lib.items).find(
+          (item) =>
+            item.kind === kind &&
+            !!document.querySelector(`.library .card[data-id="${item.id}"]`)
+        )
+        if (alt) {
+          target = alt
+          host = findHost()
+        }
+      }
+      if (!host) return { ok: false, stage: 'element' as const, id: target.id, surface }
+
+      // A real double-click is two clicks plus the dblclick event. The second
+      // click must not toggle the selection made by the first one.
+      const clickTarget =
+        surface === 'library'
+          ? host.querySelector<HTMLElement>('.card-body') ?? host
+          : host
+      if (surface === 'library') {
+        for (const detail of [1, 2]) {
+          clickTarget.dispatchEvent(
+            new MouseEvent('click', { bubbles: true, cancelable: true, detail })
+          )
+        }
+      }
+      host.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }))
+      await wait(1000)
+
+      const after = useStore.getState()
+      const paged = target.kind === 'comic' || target.kind === 'set'
+      const video = document.querySelector<HTMLVideoElement>('.viewer video')
+      return {
+        ok:
+          after.detailId === target.id &&
+          (paged
+            ? after.readerId === target.id && after.viewerId === null
+            : after.viewerId === target.id && after.readerId === null),
+        stage: 'done' as const,
+        id: target.id,
+        kind: target.kind,
+        surface,
+        detail: after.detailId,
+        viewer: after.viewerId,
+        reader: after.readerId,
+        selected: [...after.selected],
+        video: video ? { present: true, paused: video.paused } : null,
+        counter: document.querySelector('.viewer-bar .mono')?.textContent?.trim() ?? ''
+      }
     },
     /** Select two images and use the real create-set button on a given surface. */
     uiCreateSet: async (surface: 'inbox' | 'library', tagSources = false) => {
