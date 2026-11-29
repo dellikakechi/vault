@@ -6,6 +6,7 @@ import { TitleBar, IconRail } from './components/Chrome'
 import { DetailPanel } from './components/DetailPanel'
 import { VideoFramePicker } from './components/VideoFramePicker'
 import { ComicCoverPicker } from './components/ComicCoverPicker'
+import { ComicSplitter } from './components/ComicSplitter'
 import { ComicReader } from './components/ComicReader'
 import { ImageViewer } from './components/ImageViewer'
 import { TagManager } from './components/TagManager'
@@ -104,6 +105,7 @@ export default function App(): React.JSX.Element {
         if (store.readerId) return store.setReader(null)
         if (store.videoToolId) return store.setVideoTool(null)
         if (store.coverToolId) return store.setCoverTool(null)
+        if (store.splitToolId) return store.setSplitTool(null)
         if (store.tagManagerOpen) return store.setTagManagerOpen(false)
         if (store.detailId) return store.setDetail(null)
         if (store.selected.size) return store.clearSelection()
@@ -111,7 +113,7 @@ export default function App(): React.JSX.Element {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !typing) {
         const store = useStore.getState()
-        if (store.confirm || store.readerId || store.videoToolId || store.coverToolId || store.detailId || store.tagManagerOpen) return
+        if (store.confirm || store.readerId || store.videoToolId || store.coverToolId || store.splitToolId || store.detailId || store.tagManagerOpen) return
         if (!store.selected.size) return
         e.preventDefault()
         const ids = [...store.selected]
@@ -177,6 +179,7 @@ export default function App(): React.JSX.Element {
 
       <VideoFramePicker />
       <ComicCoverPicker />
+      <ComicSplitter />
       <ComicReader />
       <ImageViewer />
       <TagManager />

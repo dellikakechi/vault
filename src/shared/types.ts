@@ -163,6 +163,14 @@ export interface ProcessedPage {
   bytes: number
 }
 
+/** One encoded page produced by the comic splitter. */
+export interface SplitPage {
+  /** Lossless WebP bytes, written verbatim into the library. */
+  data: ArrayBuffer
+  width: number
+  height: number
+}
+
 export interface ProcessedImport {
   path: string
   kind: MediaKind

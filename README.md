@@ -30,6 +30,8 @@ are not code-signed yet. Choose **More info → Run anyway**.
 - Tags with categories, search, and bulk editing
 - Duplicate detection with review and keep/delete choices
 - Image sets and custom video thumbnails
+- Split a long webtoon-style image into a multi-page comic with draggable,
+  auto-detected page breaks
 - Comic reader and full-screen image viewer
 - AI-assisted tagging through a local or remote model of your choice
 

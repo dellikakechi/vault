@@ -10,6 +10,7 @@ import type {
   MediaItem,
   ProcessedImport,
   ScanEntry,
+  SplitPage,
   Tag,
   TagCategory,
   TrashInfo
@@ -27,6 +28,12 @@ export interface VaultApi {
   updateItem(id: string, patch: Partial<MediaItem>): Promise<MediaItem | null>
   deleteItems(ids: string[]): Promise<{ removed: number; kept: number }>
   createImageSet(ids: string[]): Promise<MediaItem | null>
+  /** Turn a long image into a comic whose pages are the supplied slices. */
+  createSplitComic(
+    sourceId: string,
+    pages: SplitPage[],
+    thumb?: ArrayBuffer
+  ): Promise<MediaItem | null>
   trashInfo(): Promise<TrashInfo>
   emptyTrash(): Promise<TrashInfo>
   convertImage(

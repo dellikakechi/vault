@@ -5,6 +5,7 @@ import type {
   LibrarySettings,
   MediaItem,
   MediaKind,
+  SplitPage,
   Tag,
   TagCategory,
   ViewId
@@ -50,6 +51,8 @@ interface AppState {
   detailId: string | null
   videoToolId: string | null
   coverToolId: string | null
+  /** Long image currently open in the comic splitter, if any. */
+  splitToolId: string | null
   readerId: string | null
   /** Image currently shown in the full-screen viewer, if any. */
   viewerId: string | null
@@ -92,6 +95,7 @@ interface AppState {
   setDetail: (id: string | null) => void
   setVideoTool: (id: string | null) => void
   setCoverTool: (id: string | null) => void
+  setSplitTool: (id: string | null) => void
   setReader: (id: string | null) => void
   setViewer: (id: string | null) => void
   setCompareGroup: (group: DuplicateGroup | null) => void
@@ -132,6 +136,11 @@ interface AppState {
   setTagCategory: (tagId: string, categoryId: string | null) => Promise<void>
   deleteItems: (ids: string[]) => Promise<void>
   createImageSet: (ids: string[]) => Promise<MediaItem | null>
+  createSplitComic: (
+    sourceId: string,
+    pages: SplitPage[],
+    thumb?: ArrayBuffer
+  ) => Promise<MediaItem | null>
   updateSettings: (patch: Partial<LibrarySettings>) => Promise<void>
   findDupes: (threshold: number) => Promise<void>
   setAiBusy: (busy: boolean) => void
@@ -154,6 +163,7 @@ export const useStore = create<AppState>((set, get) => ({
   detailId: null,
   videoToolId: null,
   coverToolId: null,
+  splitToolId: null,
   readerId: null,
   viewerId: null,
   compareGroup: null,
@@ -185,13 +195,21 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   hydrate: (lib) =>
-    set({ lib, selected: new Set(), detailId: null, manual: readManual(lib.id), lastBatch: null }),
+    set({
+      lib,
+      selected: new Set(),
+      detailId: null,
+      splitToolId: null,
+      manual: readManual(lib.id),
+      lastBatch: null
+    }),
 
   setView: (view) =>
     set((s) => ({
       view,
       detailId: null,
       viewerId: null,
+      splitToolId: null,
       viewOrder: [],
       focusTag: null,
       selected: view === 'inbox' ? s.selected : new Set()
@@ -213,6 +231,7 @@ export const useStore = create<AppState>((set, get) => ({
   setDetail: (detailId) => set({ detailId }),
   setVideoTool: (videoToolId) => set({ videoToolId }),
   setCoverTool: (coverToolId) => set({ coverToolId }),
+  setSplitTool: (splitToolId) => set({ splitToolId }),
   setReader: (readerId) => set({ readerId }),
   setViewer: (viewerId) => set({ viewerId }),
   setCompareGroup: (compareGroup) => set({ compareGroup }),
@@ -536,6 +555,36 @@ export const useStore = create<AppState>((set, get) => ({
       return item
     } catch (err) {
       get().toast(err instanceof Error ? err.message : 'Could not create image set', 'error')
+      return null
+    }
+  },
+
+  createSplitComic: async (sourceId, pages, thumb) => {
+    try {
+      const item = await window.vault.createSplitComic(sourceId, pages, thumb)
+      if (!item) return null
+      set((s) => {
+        if (!s.lib) return {}
+        return {
+          lib: { ...s.lib, items: { ...s.lib.items, [item.id]: item } },
+          view: 'library',
+          typeFilter: 'comic',
+          selected: new Set([item.id]),
+          viewOrder: [item.id],
+          detailId: null,
+          splitToolId: null,
+          search: '',
+          tagFilter: [],
+          focusTag: null
+        }
+      })
+      get().toast(
+        `Split into a comic with ${item.pages?.length ?? 0} pages`,
+        'success'
+      )
+      return item
+    } catch (err) {
+      get().toast(err instanceof Error ? err.message : 'Could not split the image', 'error')
       return null
     }
   },

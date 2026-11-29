@@ -13,6 +13,7 @@ import type {
   LibrarySettings,
   MediaItem,
   MediaKind,
+  SplitPage,
   Tag,
   TagCategory
 } from '../shared/types'
@@ -503,6 +504,99 @@ export class Library {
       coverIndex: 0,
       thumbVersion: 1,
       tags,
+      inbox: false,
+      aiQueue: false
+    }
+    return this.addItem(item)
+  }
+
+  /**
+   * Turn one long image into a comic whose pages are the renderer's slices.
+   * Pages are written as lossless WebP under `media/comics/<id>/`, and the
+   * source item is left untouched so the original strip stays recoverable.
+   */
+  async createComicFromSlices(
+    sourceId: string,
+    slices: SplitPage[],
+    thumb?: ArrayBuffer
+  ): Promise<MediaItem> {
+    const source = this.data.items[sourceId]
+    if (!source) throw new Error('Item not found')
+    if (source.kind !== 'image') throw new Error('Only still images can be split into a comic')
+    if (slices.length < 2) throw new Error('Add at least one split bar')
+
+    const width = slices[0]?.width ?? 0
+    if (!width) throw new Error('Invalid page size')
+    for (const slice of slices) {
+      if (!slice.width || !slice.height) throw new Error('Invalid page size')
+      if (slice.width !== width) throw new Error('All pages must be the same width')
+      const head = new Uint8Array(slice.data, 0, Math.min(12, slice.data.byteLength))
+      const isWebp =
+        head.length === 12 &&
+        head[0] === 0x52 && // R
+        head[1] === 0x49 && // I
+        head[2] === 0x46 && // F
+        head[3] === 0x46 && // F
+        head[8] === 0x57 && // W
+        head[9] === 0x45 && // E
+        head[10] === 0x42 && // B
+        head[11] === 0x50 // P
+      if (!isWebp) throw new Error('Page encoder returned an unexpected format')
+    }
+
+    const id = randomUUID()
+    const dirRel = `media/comics/${id}`
+    const dirAbs = path.join(this.root, dirRel)
+    await fs.mkdir(dirAbs, { recursive: true })
+    const pages: ComicPage[] = []
+    let total = 0
+    try {
+      for (let index = 0; index < slices.length; index++) {
+        const slice = slices[index]
+        const name = `${String(index + 1).padStart(3, '0')}.webp`
+        const buf = Buffer.from(slice.data)
+        await fs.writeFile(path.join(dirAbs, name), buf)
+        total += buf.length
+        pages.push({
+          file: `${dirRel}/${name}`,
+          width: slice.width,
+          height: slice.height,
+          bytes: buf.length,
+          // The renderer already encoded these losslessly.
+          convertedToWebp: true
+        })
+      }
+    } catch (err) {
+      await fs.rm(dirAbs, { recursive: true, force: true }).catch(() => {})
+      throw err
+    }
+
+    if (thumb) {
+      await fs.writeFile(path.join(this.thumbsDir, `${id}.webp`), Buffer.from(thumb))
+    } else {
+      const from = path.join(this.thumbsDir, `${source.id}.webp`)
+      if (existsSync(from)) {
+        await fs.copyFile(from, path.join(this.thumbsDir, `${id}.webp`)).catch(() => {})
+      }
+    }
+
+    const now = Date.now()
+    const cover = pages[0]
+    const item: MediaItem = {
+      id,
+      kind: 'comic',
+      title: `${source.title || 'Image'} (comic)`,
+      file: cover.file,
+      linked: false,
+      bytes: total,
+      addedAt: now,
+      updatedAt: now,
+      width: cover.width,
+      height: cover.height,
+      pages,
+      coverIndex: 0,
+      thumbVersion: 1,
+      tags: [...source.tags],
       inbox: false,
       aiQueue: false
     }

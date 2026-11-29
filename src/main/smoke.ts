@@ -445,7 +445,38 @@ async function shot(win: BrowserWindow, name: string): Promise<void> {
   console.log(`[shot] ${file}`)
 }
 
-async function seedFiles(): Promise<{ images: string[]; comics: string[] }> {
+/**
+ * A long vertical webtoon strip with two pure-white panel gutters. The splitter
+ * should detect both, so the smoke run can assert the automatic bar positions.
+ */
+function webtoonStrip(): Raster {
+  const w = 640
+  const h = 2400
+  const r = new Raster(w, h)
+  r.gradient([26, 22, 40], [58, 36, 70], 0.4)
+  const panels = [
+    { y: 40, h: 660 },
+    { y: 800, h: 650 },
+    { y: 1540, h: 800 }
+  ]
+  for (const [index, panel] of panels.entries()) {
+    r.rect(48, panel.y, w - 96, panel.h, [232, 226, 214])
+    for (let i = 0; i < 6; i++) {
+      const y = panel.y + 70 + i * 90
+      r.rect(90, y, (w - 220) * (0.35 + ((i * 7 + index * 3) % 10) / 18), 42, [
+        30 + index * 24,
+        34 + i * 9,
+        48 + index * 16
+      ])
+    }
+  }
+  // Two crisp gutters at ~0.32 and ~0.63 of the height.
+  r.rect(0, 755, w, 26, [255, 255, 255])
+  r.rect(0, 1499, w, 26, [255, 255, 255])
+  return r
+}
+
+async function seedFiles(): Promise<{ images: string[]; comics: string[]; strip: string }> {
   const dir = path.join(app.getPath('temp'), 'vault-smoke-seed')
   await fs.rm(dir, { recursive: true, force: true })
   await fs.mkdir(dir, { recursive: true })
@@ -524,7 +555,11 @@ async function seedFiles(): Promise<{ images: string[]; comics: string[] }> {
     comics.push(cdir)
   }
 
-  return { images, comics }
+  const stripRaster = webtoonStrip()
+  const strip = path.join(dir, 'webtoon strip.png')
+  await fs.writeFile(strip, stripRaster.png())
+
+  return { images, comics, strip }
 }
 
 export async function runSmoke(win: BrowserWindow): Promise<void> {
@@ -540,11 +575,11 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const ready = await win.webContents.executeJavaScript('!!window.__vault')
     if (!ready) throw new Error('Renderer smoke hooks never appeared')
 
-    const { images, comics } = await seedFiles()
+    const { images, comics, strip } = await seedFiles()
     console.log(`[seed] ${images.length} images, ${comics.length} comics`)
 
     await win.webContents.executeJavaScript(
-      `window.__vault.importPaths(${JSON.stringify([...images, ...comics])})`
+      `window.__vault.importPaths(${JSON.stringify([...images, ...comics, strip])})`
     )
     await wait(1200)
     await win.webContents.executeJavaScript('window.__vault.settle(600)')
@@ -1862,6 +1897,50 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     }
     if (!trashState?.disabled) {
       throw new Error('Empty-trash button did not disable itself')
+    }
+
+    // Comic splitter: open the seeded webtoon strip, trust the automatic
+    // gutters, add/remove a bar, confirm, and check the written pages.
+    const split = (await win.webContents.executeJavaScript(
+      'window.__vault.splitComicCheck()'
+    )) as {
+      ok: boolean
+      stage: string
+      pages?: number
+      heights?: number[]
+      files?: string[]
+      allWebp?: boolean
+      autoCuts?: number[]
+      expected?: number[]
+      comicId?: string
+      strip?: { height: number }
+    }
+    console.log('[split]', JSON.stringify(split))
+    if (!split?.ok) {
+      throw new Error(`Split check did not pass: ${JSON.stringify(split)}`)
+    }
+    if (split.pages !== 3) {
+      throw new Error(`Split comic has ${split.pages} pages instead of 3`)
+    }
+    if (!split.allWebp) {
+      throw new Error('Split pages are not marked as lossless WebP')
+    }
+    const heights = split.heights ?? []
+    if (
+      heights.length !== 3 ||
+      heights.some((height) => height < 500) ||
+      heights.reduce((sum, height) => sum + height, 0) !== split.strip?.height
+    ) {
+      throw new Error(`Unexpected split page heights: ${JSON.stringify(heights)}`)
+    }
+    for (const rel of split.files ?? []) {
+      const abs = path.join(convertRoot, rel)
+      const head = (await fs.readFile(abs)).subarray(0, 12)
+      const webp =
+        head.length === 12 &&
+        head.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        head.subarray(8, 12).toString('ascii') === 'WEBP'
+      if (!webp) throw new Error(`Split page is not a WebP file: ${rel}`)
     }
 
     console.log('[smoke] complete')

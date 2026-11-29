@@ -19,7 +19,8 @@ import type {
   LibrarySettings,
   MediaItem,
   ProcessedImport,
-  ScanEntry
+  ScanEntry,
+  SplitPage
 } from '../shared/types'
 
 let lib: Library | null = null
@@ -423,6 +424,16 @@ export function registerIpc(): void {
     await l.flush()
     return item
   })
+
+  ipcMain.handle(
+    'comic:split',
+    async (_e, sourceId: string, pages: SplitPage[], thumb?: ArrayBuffer) => {
+      const l = currentLibrary()
+      const item = await l.createComicFromSlices(sourceId, pages, thumb)
+      await l.flush()
+      return item
+    }
+  )
 
   ipcMain.handle('trash:info', () => currentLibrary().trashInfo())
 

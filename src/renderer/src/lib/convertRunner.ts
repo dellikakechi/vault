@@ -205,7 +205,8 @@ function encodeInWorker(instance: Worker, image: ImageData): Promise<ArrayBuffer
   })
 }
 
-async function encodeImage(image: ImageData): Promise<ArrayBuffer> {
+/** Lossless WebP for one ImageData, off the main thread when possible. */
+export async function encodeImageData(image: ImageData): Promise<ArrayBuffer> {
   const instance = ensureWorker()
   if (instance) {
     try {
@@ -243,7 +244,7 @@ async function convertOne(task: ConversionTask): Promise<'converted' | 'animated
     // profile into the pixels, so stripping metadata cannot change the result.
     ctx.drawImage(bitmap, 0, 0)
     const pixels = ctx.getImageData(0, 0, width, height)
-    const encoded = await encodeImage(pixels)
+    const encoded = await encodeImageData(pixels)
     const updated = await window.vault.convertImage(task.id, task.pageIndex, encoded, width, height)
     if (!updated) return 'missing'
     useStore.getState().mergeItems([updated])

@@ -16,6 +16,7 @@ export function DetailPanel(): React.JSX.Element | null {
   const toast = useStore((s) => s.toast)
   const setVideoTool = useStore((s) => s.setVideoTool)
   const setCoverTool = useStore((s) => s.setCoverTool)
+  const setSplitTool = useStore((s) => s.setSplitTool)
   const setReader = useStore((s) => s.setReader)
   const setViewer = useStore((s) => s.setViewer)
   const canViewFullscreen = item?.kind === 'image' || item?.kind === 'gif'
@@ -388,6 +389,15 @@ export function DetailPanel(): React.JSX.Element | null {
             {item.kind === 'video' ? (
               <button className="btn" onClick={() => setVideoTool(item.id)}>
                 <Icon name="frame" size={14} /> Pick thumbnail frame
+              </button>
+            ) : null}
+            {item.kind === 'image' ? (
+              <button
+                className="btn"
+                data-action="detail-split-comic"
+                onClick={() => setSplitTool(item.id)}
+              >
+                <Icon name="layers" size={14} /> Split into comic
               </button>
             ) : null}
             <button className="btn" onClick={() => void window.vault.reveal(item.id)}>

@@ -292,6 +292,7 @@ export function LibraryView({ onImport }: { onImport: (kind: 'files' | 'folder')
   const canCreateSet =
     selectedItems.length >= 2 &&
     selectedItems.every((i) => i.kind === 'image' || i.kind === 'gif')
+  const splitSource = selectedItems.length === 1 && selectedItems[0].kind === 'image' ? selectedItems[0] : null
 
   return (
     <div className="library">
@@ -609,6 +610,17 @@ export function LibraryView({ onImport }: { onImport: (kind: 'files' | 'folder')
               onClick={() => void useStore.getState().createImageSet([...selected])}
             >
               <Icon name="grid" size={13} /> Make image set
+            </button>
+            <button
+              className="btn btn-sm btn-ghost"
+              data-action="bulk-split-comic"
+              disabled={!splitSource}
+              title="Split a long image into a comic with draggable page breaks"
+              onClick={() => {
+                if (splitSource) useStore.getState().setSplitTool(splitSource.id)
+              }}
+            >
+              <Icon name="layers" size={13} /> Split into comic
             </button>
             <button className="btn btn-sm btn-ghost" onClick={() => useStore.getState().clearSelection()}>
               Clear

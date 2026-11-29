@@ -767,6 +767,137 @@ async function conversionCheck(): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * Current split-bar positions in the open splitter, sorted top to bottom.
+ */
+function splitCuts(): number[] {
+  return [...document.querySelectorAll<HTMLElement>('.split-bar')]
+    .map((node) => Number(node.dataset.cut))
+    .filter((cut) => Number.isFinite(cut))
+    .sort((a, b) => a - b)
+}
+
+/**
+ * Open the splitter on the seeded webtoon strip through the real UI, check the
+ * automatic gutters, exercise the add/remove buttons, then confirm and verify
+ * the new comic's pages and inherited tags.
+ */
+async function splitComicCheck(): Promise<Record<string, unknown>> {
+  const lib = useStore.getState().lib
+  if (!lib) return { ok: false, stage: 'library' }
+  const strip = Object.values(lib.items).find(
+    (item) => item.kind === 'image' && item.height >= 2000 && item.height >= item.width * 2.5
+  )
+  if (!strip) return { ok: false, stage: 'target' }
+
+  const comicsBefore = new Set(
+    Object.values(lib.items)
+      .filter((item) => item.kind === 'comic')
+      .map((item) => item.id)
+  )
+  const readCuts = splitCuts
+
+  useStore.getState().setSplitTool(strip.id)
+  const modal = await waitFor(() => document.querySelector('.split-modal'), 4000)
+  if (!modal) return { ok: false, stage: 'modal' }
+
+  const auto = await waitFor(() => {
+    const cuts = readCuts()
+    return cuts.length ? cuts : null
+  }, 10000)
+  if (!auto) return { ok: false, stage: 'auto' }
+  const autoCuts = [...auto]
+  const expected = [Math.round(strip.height * 0.32), Math.round(strip.height * 0.63)]
+  const near = (a: number, b: number): boolean => Math.abs(a - b) <= 40
+  const autoOk =
+    autoCuts.length === 2 && near(autoCuts[0], expected[0]) && near(autoCuts[1], expected[1])
+
+  const addButton = await waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('[data-action="split-add-bar"]')
+    return button && !button.disabled ? button : null
+  }, 3000)
+  if (!addButton) return { ok: false, stage: 'add-button', autoCuts }
+  addButton.click()
+  await wait(200)
+  const afterAdd = readCuts()
+  const addOk = afterAdd.length === autoCuts.length + 1
+
+  document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
+  const restored = await waitFor(() => {
+    const cuts = readCuts()
+    return cuts.length === autoCuts.length ? cuts : null
+  }, 10000)
+  if (!restored) return { ok: false, stage: 'reguess', autoCuts, afterAdd }
+
+  // Removing a bar with its × must drop exactly one page break.
+  const removeButton = document.querySelector<HTMLButtonElement>('.split-bar-remove')
+  if (!removeButton) return { ok: false, stage: 'remove-button', autoCuts }
+  removeButton.click()
+  const afterRemove = await waitFor(() => {
+    const cuts = readCuts()
+    return cuts.length === autoCuts.length - 1 ? cuts : null
+  }, 3000)
+  if (!afterRemove) return { ok: false, stage: 'remove', autoCuts, afterAdd }
+  document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
+  const restoredAgain = await waitFor(() => {
+    const cuts = readCuts()
+    return cuts.length === autoCuts.length ? cuts : null
+  }, 10000)
+  if (!restoredAgain) return { ok: false, stage: 'reguess-2', autoCuts, afterAdd, afterRemove }
+
+  const confirmButton = await waitFor(() => {
+    const button = document.querySelector<HTMLButtonElement>('[data-action="split-confirm"]')
+    return button && !button.disabled ? button : null
+  }, 3000)
+  if (!confirmButton) return { ok: false, stage: 'confirm-button', autoCuts }
+  confirmButton.click()
+
+  const created = await waitFor(() => {
+    const items = Object.values(useStore.getState().lib?.items ?? {})
+    return (
+      items.find((item) => item.kind === 'comic' && !comicsBefore.has(item.id)) ?? null
+    )
+  }, 45000)
+  if (!created) return { ok: false, stage: 'create', autoCuts }
+
+  await wait(200)
+  const pages = created.pages ?? []
+  const tagsOk =
+    created.tags.length === strip.tags.length &&
+    created.tags.every((tag, index) => tag === strip.tags[index])
+  const modalGone = !document.querySelector('.split-modal')
+  const state = useStore.getState()
+
+  return {
+    ok:
+      autoOk &&
+      addOk &&
+      pages.length === 3 &&
+      tagsOk &&
+      modalGone &&
+      state.view === 'library' &&
+      state.typeFilter === 'comic' &&
+      state.selected.has(created.id),
+    stage: 'done',
+    strip: { id: strip.id, width: strip.width, height: strip.height },
+    autoCuts,
+    expected,
+    autoOk,
+    afterAdd,
+    addOk,
+    afterRemove,
+    pages: pages.length,
+    heights: pages.map((page) => page.height),
+    files: pages.map((page) => page.file),
+    allWebp: pages.every(
+      (page) => !!page.convertedToWebp && page.file.toLowerCase().endsWith('.webp')
+    ),
+    tagsOk,
+    modalGone,
+    comicId: created.id
+  }
+}
+
 export function installSmokeHooks(): void {
   if (!window.vault?.smoke) return
 
@@ -1001,6 +1132,7 @@ export function installSmokeHooks(): void {
       store.setCompareGroup(null)
       store.setVideoTool(null)
       store.setCoverTool(null)
+      store.setSplitTool(null)
       store.setDetail(null)
       store.setTagManagerOpen(false)
       store.closeConfirm()
@@ -1930,6 +2062,7 @@ export function installSmokeHooks(): void {
       }
     },
     conversionCheck,
+    splitComicCheck,
     state: () => {
       const store = useStore.getState()
       const items = store.lib ? Object.values(store.lib.items) : []
