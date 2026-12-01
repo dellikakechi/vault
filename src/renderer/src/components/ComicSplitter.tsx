@@ -11,6 +11,63 @@ import { encodeImageData } from '../lib/convertRunner'
 /** Minimum distance between two cut bars, in original image pixels. */
 const MIN_GAP_PX = 48
 const MIN_GAP_SCREEN = 18
+/** Keep the comic at 40 pages or fewer, matching the auto-guess limit. */
+const MAX_BARS = 39
+
+/** Editable page height. Commits on Enter or blur, and clamps to the neighbours. */
+function PageHeightInput({
+  value,
+  min,
+  max,
+  disabled,
+  onCommit
+}: {
+  value: number
+  min: number
+  max: number
+  disabled: boolean
+  onCommit: (value: number) => void
+}): React.JSX.Element {
+  const [draft, setDraft] = useState(String(Math.round(value)))
+
+  useEffect(() => {
+    setDraft(String(Math.round(value)))
+  }, [value])
+
+  function commit(): void {
+    const parsed = Number(draft)
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(Math.round(value)))
+      return
+    }
+    const clamped = Math.round(Math.max(min, Math.min(max, parsed)))
+    setDraft(String(clamped))
+    if (clamped !== Math.round(value)) onCommit(clamped)
+  }
+
+  return (
+    <input
+      className="split-page-height"
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      value={draft}
+      disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        } else if (e.key === 'Escape') {
+          setDraft(String(Math.round(value)))
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
 
 export function ComicSplitter(): React.JSX.Element | null {
   const id = useStore((s) => s.splitToolId)
@@ -87,25 +144,90 @@ export function ComicSplitter(): React.JSX.Element | null {
 
   function addBar(): void {
     if (!item) return
-    const points = [0, ...cuts, item.height]
-    let gap = -1
-    let at = 0
-    for (let i = 0; i < points.length - 1; i++) {
-      const span = points[i + 1] - points[i]
-      if (span > gap) {
-        gap = span
-        at = points[i] + span / 2
-      }
-    }
-    if (gap < MIN_GAP_PX * 2) {
-      toast('There is no room for another split bar', 'info')
+    // Continue the first page's height so repeated clicks produce equal pages
+    // instead of dropping a bar into whichever gap happens to be largest.
+    const pageHeight = cuts.length ? cuts[0] : Math.round(item.height / 2)
+    const lastBar = cuts.length ? cuts[cuts.length - 1] : 0
+    const at = lastBar + pageHeight
+    if (at < lastBar + MIN_GAP_PX || at > item.height - MIN_GAP_PX) {
+      toast(
+        cuts.length
+          ? `No room for another ${Math.round(pageHeight)} px page`
+          : 'There is no room for another split bar',
+        'info'
+      )
       return
     }
     setCuts((current) => [...current, Math.round(at)].sort((a, b) => a - b))
   }
 
+  /** Rebuild every bar at a multiple of the first page's height. */
+  function equalizeBars(): void {
+    if (!item || !cuts.length) {
+      toast('Add a split bar first', 'info')
+      return
+    }
+    const pageHeight = cuts[0]
+    const next: number[] = []
+    for (let index = 1; index <= MAX_BARS; index++) {
+      const at = Math.round(index * pageHeight)
+      if (at > item.height - MIN_GAP_PX) break
+      next.push(at)
+    }
+    if (!next.length) {
+      toast(`A ${Math.round(pageHeight)} px page is too tall to repeat`, 'info')
+      return
+    }
+    setCuts(next)
+    toast(
+      `Set ${next.length} bar${next.length === 1 ? '' : 's'} at ${Math.round(pageHeight)} px pages`,
+      'success'
+    )
+  }
+
   function removeBar(index: number): void {
     setCuts((current) => current.filter((_, i) => i !== index))
+  }
+
+  /** The red × in the page list removes the bar at that page boundary. */
+  function removePageBar(index: number): void {
+    setCuts((current) => {
+      if (!current.length) return current
+      const barIndex = index < current.length ? index : current.length - 1
+      return current.filter((_, i) => i !== barIndex)
+    })
+  }
+
+  /** Type an exact page height to move the bar that bounds that page. */
+  function setPageHeight(index: number, value: number): void {
+    if (!item) return
+    setCuts((current) => {
+      if (!current.length) {
+        const cut = Math.round(
+          Math.max(MIN_GAP_PX, Math.min(item.height - MIN_GAP_PX, value))
+        )
+        return cut > 0 && cut < item.height ? [cut] : current
+      }
+      const next = [...current]
+      if (index < next.length) {
+        // Pages above the last one are bounded by the bar below them.
+        const start = index === 0 ? 0 : next[index - 1]
+        const lower = start + MIN_GAP_PX
+        const upper = (next[index + 1] ?? item.height) - MIN_GAP_PX
+        if (upper < lower) return current
+        next[index] = Math.round(Math.max(lower, Math.min(upper, start + value)))
+        return next
+      }
+      // The last page has no bar below it; move the bar above instead.
+      const before = next.length >= 2 ? next[next.length - 2] : 0
+      const lower = before + MIN_GAP_PX
+      const upper = item.height - MIN_GAP_PX
+      if (upper < lower) return current
+      next[next.length - 1] = Math.round(
+        Math.max(lower, Math.min(upper, item.height - value))
+      )
+      return next
+    })
   }
 
   function cutFromPointer(e: React.PointerEvent): number {
@@ -255,9 +377,18 @@ export function ComicSplitter(): React.JSX.Element | null {
             data-action="split-add-bar"
             onClick={addBar}
             disabled={busy || guessing}
-            title="Add another split bar in the largest gap"
+            title="Add a bar one page-height below the last bar"
           >
             <Icon name="plus" size={14} /> Add bar
+          </button>
+          <button
+            className="btn btn-ghost"
+            data-action="split-equalize"
+            onClick={equalizeBars}
+            disabled={busy || guessing || !barCount}
+            title="Rebuild the bars so every page matches the first page's height"
+          >
+            <Icon name="frame" size={14} /> Equal heights
           </button>
           <button
             className="btn btn-ghost"
@@ -330,19 +461,65 @@ export function ComicSplitter(): React.JSX.Element | null {
 
           <div className="eyebrow">Pages</div>
           <div className="split-pages">
-            {ranges.map((range, index) => (
-              <div className="split-page-row" key={index}>
-                <span className="num">{index + 1}</span>
-                <span>{Math.round(range.end - range.start)} px tall</span>
-              </div>
-            ))}
+            {ranges.map((range, index) => {
+              const pageHeight = Math.round(range.end - range.start)
+              const beforeLast = barCount >= 2 ? cuts[barCount - 2] : 0
+              const maxHeight = Math.max(
+                MIN_GAP_PX,
+                Math.round(
+                  index < barCount
+                    ? (cuts[index + 1] ?? item.height) - range.start - MIN_GAP_PX
+                    : item.height - beforeLast - MIN_GAP_PX
+                )
+              )
+              return (
+                <div
+                  className="split-page-row"
+                  key={index}
+                  title={`Page ${index + 1}: ${Math.round(range.start)}–${Math.round(
+                    range.end
+                  )} px`}
+                >
+                  <span className="num">{index + 1}</span>
+                  <label className="split-page-size" title="Type an exact page height">
+                    <PageHeightInput
+                      value={pageHeight}
+                      min={MIN_GAP_PX}
+                      max={maxHeight}
+                      disabled={busy}
+                      onCommit={(value) => setPageHeight(index, value)}
+                    />
+                    <span>px</span>
+                  </label>
+                  {barCount > 0 ? (
+                    <button
+                      className="split-page-remove"
+                      data-action="split-page-remove"
+                      title={
+                        index < barCount
+                          ? `Remove the split bar below page ${index + 1}`
+                          : `Remove the split bar above page ${index + 1}`
+                      }
+                      aria-label={
+                        index < barCount
+                          ? `Remove the split bar below page ${index + 1}`
+                          : `Remove the split bar above page ${index + 1}`
+                      }
+                      onClick={() => removePageBar(index)}
+                    >
+                      <Icon name="x" size={11} />
+                    </button>
+                  ) : null}
+                </div>
+              )
+            })}
           </div>
 
           <div className="split-hint">
             <Icon name="layers" size={13} />
             <span>
-              Drag a bar to move the cut, or use its × to remove it. The original image is moved to
-              the trash; the new comic gets its tags.
+              Drag a bar to move the cut, type a page height to fine-tune it, or use the red × to
+              remove a bar. The original image is moved to the trash; the new comic gets its tags.
             </span>
           </div>
         </aside>

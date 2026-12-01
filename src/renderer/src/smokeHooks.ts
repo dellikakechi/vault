@@ -778,6 +778,30 @@ function splitCuts(): number[] {
 }
 
 /**
+ * Type an exact height into a page row and commit it, the same way a user
+ * would: focus, type, then press Enter (or blur).
+ */
+async function setSplitPageHeight(index: number, value: number): Promise<boolean> {
+  const input = document.querySelectorAll<HTMLInputElement>('.split-page-height')[index]
+  if (!input) return false
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  if (!setter) return false
+  input.focus()
+  setter.call(input, String(value))
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+  // Let React commit the typed draft before Enter/blur reads it.
+  await wait(400)
+  input.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  )
+  await wait(400)
+  input.blur()
+  await wait(300)
+  return true
+}
+
+/**
  * Open the splitter on the seeded webtoon strip through the real UI, check the
  * automatic gutters, exercise the add/remove buttons, then confirm and verify
  * the new comic's pages and inherited tags.
@@ -809,6 +833,8 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
   const autoCuts = [...auto]
   const expected = [Math.round(strip.height * 0.32), Math.round(strip.height * 0.63)]
   const near = (a: number, b: number): boolean => Math.abs(a - b) <= 40
+  const sameCuts = (a: number[], b: number[]): boolean =>
+    a.length === b.length && a.every((cut, index) => Math.abs(cut - b[index]) <= 1)
   const autoOk =
     autoCuts.length === 2 && near(autoCuts[0], expected[0]) && near(autoCuts[1], expected[1])
 
@@ -820,16 +846,125 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
   addButton.click()
   await wait(200)
   const afterAdd = readCuts()
-  const addOk = afterAdd.length === autoCuts.length + 1
+  // A new bar continues the first page's height instead of landing in the
+  // largest gap.
+  const expectedAdd = autoCuts[autoCuts.length - 1] + autoCuts[0]
+  const addFits = expectedAdd <= strip.height - 48
+  const addOk = addFits
+    ? afterAdd.length === autoCuts.length + 1 &&
+      Math.abs(afterAdd[afterAdd.length - 1] - expectedAdd) <= 1
+    : afterAdd.length === autoCuts.length
 
   document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
   const restored = await waitFor(() => {
     const cuts = readCuts()
-    return cuts.length === autoCuts.length ? cuts : null
+    return sameCuts(cuts, autoCuts) ? cuts : null
   }, 10000)
   if (!restored) return { ok: false, stage: 'reguess', autoCuts, afterAdd }
 
-  // Removing a bar with its × must drop exactly one page break.
+  // Type an exact height for page 1; the bar below it must move to that value.
+  const exact = Math.max(48 + 10, Math.round(autoCuts[0] * 0.75))
+  const typed = await setSplitPageHeight(0, exact)
+  const afterTyped = await waitFor(() => {
+    const cuts = readCuts()
+    return cuts.length === autoCuts.length && cuts[0] === exact ? cuts : null
+  }, 3000)
+  if (!typed || !afterTyped) {
+    return {
+      ok: false,
+      stage: 'exact-height',
+      autoCuts,
+      exact,
+      typed,
+      afterTyped,
+      inputs: [...document.querySelectorAll<HTMLInputElement>('.split-page-height')].map(
+        (input) => ({
+          value: input.value,
+          disabled: input.disabled,
+          focused: document.activeElement === input,
+          min: input.min,
+          max: input.max
+        })
+      )
+    }
+  }
+  document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
+  const restoredAfterTyped = await waitFor(() => {
+    const cuts = readCuts()
+    return sameCuts(cuts, autoCuts) ? cuts : null
+  }, 10000)
+  if (!restoredAfterTyped) {
+    return { ok: false, stage: 'reguess-typed', autoCuts, afterTyped }
+  }
+
+  // The red × in the page list removes the bar below that page.
+  const pageRemove = document.querySelector<HTMLButtonElement>('.split-page-remove')
+  if (!pageRemove) return { ok: false, stage: 'page-remove-button', autoCuts }
+  let pageRemoveClicks = 0
+  const countPageRemove = (event: Event): void => {
+    const target = event.target as HTMLElement | null
+    if (target?.closest?.('.split-page-remove')) pageRemoveClicks++
+  }
+  document.addEventListener('click', countPageRemove, true)
+  let pageRemoveError: string | null = null
+  try {
+    pageRemove.click()
+  } catch (err) {
+    pageRemoveError = err instanceof Error ? err.message : String(err)
+  }
+  await wait(400)
+  document.removeEventListener('click', countPageRemove, true)
+  const afterPageRemove = await waitFor(() => {
+    const cuts = readCuts()
+    return cuts.length === autoCuts.length - 1 ? cuts : null
+  }, 3000)
+  if (!afterPageRemove || afterPageRemove[0] !== autoCuts[1]) {
+    return {
+      ok: false,
+      stage: 'page-remove',
+      autoCuts,
+      afterPageRemove,
+      pageRemoveClicks,
+      pageRemoveError,
+      pageRemoveDisabled: pageRemove.disabled,
+      pageRemoveConnected: pageRemove.isConnected
+    }
+  }
+  document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
+  const restoredAfterPageRemove = await waitFor(() => {
+    const cuts = readCuts()
+    return sameCuts(cuts, autoCuts) ? cuts : null
+  }, 10000)
+  if (!restoredAfterPageRemove) {
+    return { ok: false, stage: 'reguess-page-remove', autoCuts, afterPageRemove }
+  }
+
+  // Equal heights rebuilds the bars at multiples of the first page's height.
+  const equalizeButton = document.querySelector<HTMLButtonElement>(
+    '[data-action="split-equalize"]'
+  )
+  if (!equalizeButton || equalizeButton.disabled) {
+    return { ok: false, stage: 'equalize-button', autoCuts }
+  }
+  equalizeButton.click()
+  const equalized = await waitFor(() => {
+    const cuts = readCuts()
+    if (cuts.length < 2) return null
+    return cuts.every((cut, index) => Math.abs(cut - Math.round((index + 1) * autoCuts[0])) <= 1)
+      ? cuts
+      : null
+  }, 3000)
+  if (!equalized) return { ok: false, stage: 'equalize', autoCuts }
+  document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
+  const restoredAfterEqualize = await waitFor(() => {
+    const cuts = readCuts()
+    return sameCuts(cuts, autoCuts) ? cuts : null
+  }, 10000)
+  if (!restoredAfterEqualize) {
+    return { ok: false, stage: 'reguess-equalize', autoCuts, equalized }
+  }
+
+  // Removing a bar with its × on the image must drop exactly one page break.
   const removeButton = document.querySelector<HTMLButtonElement>('.split-bar-remove')
   if (!removeButton) return { ok: false, stage: 'remove-button', autoCuts }
   removeButton.click()
@@ -841,7 +976,7 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
   document.querySelector<HTMLButtonElement>('[data-action="split-reguess"]')?.click()
   const restoredAgain = await waitFor(() => {
     const cuts = readCuts()
-    return cuts.length === autoCuts.length ? cuts : null
+    return sameCuts(cuts, autoCuts) ? cuts : null
   }, 10000)
   if (!restoredAgain) return { ok: false, stage: 'reguess-2', autoCuts, afterAdd, afterRemove }
 
@@ -873,6 +1008,9 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
     ok:
       autoOk &&
       addOk &&
+      !!afterTyped &&
+      !!afterPageRemove &&
+      !!equalized &&
       pages.length === 3 &&
       tagsOk &&
       modalGone &&
@@ -888,6 +1026,12 @@ async function splitComicCheck(): Promise<Record<string, unknown>> {
     autoOk,
     afterAdd,
     addOk,
+    expectedAdd,
+    addFits,
+    afterTyped,
+    exact,
+    afterPageRemove,
+    equalized,
     afterRemove,
     pages: pages.length,
     heights: pages.map((page) => page.height),
@@ -2082,6 +2226,88 @@ export function installSmokeHooks(): void {
       el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
       await wait(650)
       return { ...previewState(), stage: 'done' as const, id: target }
+    },
+    /**
+     * Prepare a real single click on a mounted inbox image tile so the smoke
+     * run can prove it updates the right panel without opening the full screen.
+     */
+    inboxClickTarget: async () => {
+      const store = useStore.getState()
+      store.setView('inbox')
+      store.setSearch('')
+      store.clearSelection()
+      store.setDetail(null)
+      await wait(500)
+      const findTile = (): HTMLElement | null => {
+        const lib = useStore.getState().lib
+        return (
+          [...document.querySelectorAll<HTMLElement>('.tile[data-id]')].find((node) => {
+            const item = lib?.items[node.dataset.id ?? '']
+            return !!item && item.inbox && item.kind === 'image'
+          }) ?? null
+        )
+      }
+      let tile = findTile()
+      if (!tile) {
+        document.querySelector<HTMLButtonElement>('button[title="Fit to view"]')?.click()
+        await wait(800)
+        tile = findTile()
+      }
+      if (!tile) return null
+      const r = tile.getBoundingClientRect()
+      return {
+        id: tile.dataset.id ?? '',
+        x: Math.round(r.left + r.width / 2),
+        y: Math.round(r.top + r.height / 2)
+      }
+    },
+    /**
+     * Select an inbox item under a tag search, then remove that tag. The item
+     * leaves the filter, so the selection and the detail panel must clear.
+     */
+    inboxFilterDropCheck: async () => {
+      const store = useStore.getState()
+      store.setView('inbox')
+      store.setSearch('')
+      const id = inboxIds()[0]
+      if (!id) return { ok: false, stage: 'id' as const }
+      const tag = 'smoke-drop'
+      await useStore.getState().applyTags([id], [tag])
+      await wait(500)
+      useStore.getState().setSearch(`#${tag}`)
+      useStore.getState().select([id], 'replace')
+      useStore.getState().setDetail(id)
+      await wait(300)
+      const before = useStore.getState()
+      const beforeSelected = [...before.selected]
+      const beforeDetail = before.detailId
+      await useStore.getState().applyTags([id], [], [tag])
+      await wait(700)
+      const after = useStore.getState()
+      const item = after.lib?.items[id]
+      const result = {
+        ok:
+          beforeSelected.length === 1 &&
+          beforeSelected[0] === id &&
+          beforeDetail === id &&
+          after.selected.size === 0 &&
+          after.detailId === null &&
+          !!item &&
+          !!item.inbox &&
+          !item.tags.includes(tag),
+        stage: 'done' as const,
+        id,
+        tag,
+        beforeSelected,
+        beforeDetail,
+        afterSelected: [...after.selected],
+        afterDetail: after.detailId,
+        tags: item?.tags ?? [],
+        inbox: !!item?.inbox
+      }
+      useStore.getState().setSearch('')
+      useStore.getState().clearSelection()
+      return result
     },
     tileRect: (id: string) => {
       const el = document.querySelector<HTMLElement>(`.tile[data-id="${id}"]`)

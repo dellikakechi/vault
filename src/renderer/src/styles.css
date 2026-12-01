@@ -3832,6 +3832,56 @@ select.input option {
   font-size: 9px;
   flex: 0 0 auto;
 }
+.split-page-size {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.split-page-height {
+  width: 58px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: #08080a;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-align: right;
+  appearance: textfield;
+}
+.split-page-height:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.split-page-height::-webkit-inner-spin-button,
+.split-page-height::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.split-page-remove {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--danger);
+  cursor: pointer;
+  opacity: 0.78;
+}
+.split-page-remove:hover {
+  border-color: rgba(255, 111, 111, 0.45);
+  background: var(--danger-soft);
+  opacity: 1;
+}
 .split-hint {
   margin-top: auto;
   display: flex;

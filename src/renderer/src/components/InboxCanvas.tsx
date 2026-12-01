@@ -359,9 +359,13 @@ export function InboxCanvas({
     dragRef.current = null
     if (!d) return
     if (!d.moved) {
-      if (useStore.getState().selected.size > 1 && !d.additive) {
-        useStore.getState().select([item.id], 'replace')
+      const store = useStore.getState()
+      if (store.selected.size > 1 && !d.additive) {
+        store.select([item.id], 'replace')
       }
+      // A single click also shows the item in the right panel. Dragging keeps
+      // the panel where it was so moving tiles does not steal the preview.
+      store.setDetail(item.id)
     }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)

@@ -663,6 +663,51 @@ export async function runSmoke(win: BrowserWindow): Promise<void> {
     const clearTags = await win.webContents.executeJavaScript('window.__vault.clearTagsCheck()')
     console.log('[clear-tags]', JSON.stringify(clearTags))
 
+    // A single click on an inbox tile fills the right panel without opening the
+    // full-screen viewer, and a tag change that drops the item out of the active
+    // search filter must clear both the selection and the panel.
+    const inboxClick = await win.webContents.executeJavaScript('window.__vault.inboxClickTarget()')
+    let inboxClickDetail: Record<string, unknown> | null = null
+    if (inboxClick) {
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: inboxClick.x, y: inboxClick.y })
+      win.webContents.sendInputEvent({
+        type: 'mouseDown',
+        x: inboxClick.x,
+        y: inboxClick.y,
+        button: 'left',
+        clickCount: 1
+      })
+      win.webContents.sendInputEvent({
+        type: 'mouseUp',
+        x: inboxClick.x,
+        y: inboxClick.y,
+        button: 'left',
+        clickCount: 1
+      })
+      await wait(900)
+      inboxClickDetail = await win.webContents.executeJavaScript('window.__vault.previewState()')
+    }
+    const inboxFilterDrop = await win.webContents.executeJavaScript(
+      'window.__vault.inboxFilterDropCheck()'
+    )
+    console.log(
+      '[inbox-click]',
+      JSON.stringify({ target: inboxClick, detail: inboxClickDetail, filterDrop: inboxFilterDrop })
+    )
+    if (!inboxClick || inboxClickDetail?.detailId !== inboxClick.id) {
+      throw new Error(
+        `Single click did not update the inbox detail panel: ${JSON.stringify({
+          target: inboxClick,
+          detail: inboxClickDetail
+        })}`
+      )
+    }
+    if (!inboxFilterDrop?.ok) {
+      throw new Error(
+        `Removing a filtered tag did not deselect the item: ${JSON.stringify(inboxFilterDrop)}`
+      )
+    }
+
     // A missing original file must fall back to the thumbnail, not a blank panel.
     const missingItem = await win.webContents.executeJavaScript(
       'window.__vault.missingPreviewItem()'

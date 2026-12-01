@@ -10,7 +10,7 @@ import type {
   TagCategory,
   ViewId
 } from '@shared/types'
-import { parseQuery, serializeQuery } from './lib/search'
+import { hasQuery, itemMatchesQuery, parseQuery, serializeQuery } from './lib/search'
 import { readManual, writeManual, type ManualPlacement } from './lib/manual'
 import { placeBatch } from './lib/arrange'
 
@@ -320,7 +320,27 @@ export const useStore = create<AppState>((set, get) => ({
       }
       set({ lib: { ...get().lib!, tags } })
       const fresh = await window.vault.getLibrary()
-      set({ lib: fresh })
+      // In the inbox, a tag change can push the selected item out of the active
+      // search filter. Drop it from the selection (and the detail panel) so the
+      // dock never acts on something that is no longer on screen.
+      const state = get()
+      const parsed = parseQuery(
+        state.search,
+        fresh.tags.map((tag) => tag.name)
+      )
+      if (state.view === 'inbox' && hasQuery(parsed)) {
+        const visible = new Set(
+          Object.values(fresh.items)
+            .filter((item) => item.inbox && itemMatchesQuery(item, parsed))
+            .map((item) => item.id)
+        )
+        const selected = new Set([...state.selected].filter((id) => visible.has(id)))
+        const detailId =
+          state.detailId && !visible.has(state.detailId) ? null : state.detailId
+        set({ lib: fresh, selected, detailId })
+      } else {
+        set({ lib: fresh })
+      }
     }
     const verb = add.length
       ? `Tagged ${ids.length}`

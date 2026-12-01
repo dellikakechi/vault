@@ -33,7 +33,8 @@ are not code-signed yet. Choose **More info → Run anyway**.
 - Turn several images into a comic or an image set in one step, and convert
   existing sets and comics between the two kinds without duplicating files
 - Split a long webtoon-style image into a multi-page comic with thin draggable
-  bars and content-aware gutter detection; the original is moved to the trash
+  bars, content-aware gutter detection, per-page height controls, and one-click
+  equal page heights; the original is moved to the trash
 - Comic reader and full-screen viewer for images, GIFs, and video — double-click
   any item to open it full screen, or single-click for details
 - AI-assisted tagging through a local or remote model of your choice
